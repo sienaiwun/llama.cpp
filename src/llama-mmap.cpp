@@ -56,7 +56,67 @@ static std::string llama_format_win_err(DWORD err) {
 
 // llama_file
 
+// Memory buffer impl for llama_file
+struct llama_file_buffer_impl {
+    const char * buffer;
+    size_t buffer_size;
+    mutable size_t offset;
+
+    llama_file_buffer_impl(const void * buf, size_t size)
+        : buffer(static_cast<const char *>(buf)), buffer_size(size), offset(0) {}
+
+    size_t tell() const {
+        return offset;
+    }
+
+    void seek(size_t pos, int whence) const {
+        switch (whence) {
+            case SEEK_SET:
+                offset = pos;
+                break;
+            case SEEK_CUR:
+                offset += pos;
+                break;
+            case SEEK_END:
+                offset = buffer_size + pos;
+                break;
+            default:
+                throw std::runtime_error("invalid whence value");
+        }
+        if (offset > buffer_size) {
+            offset = buffer_size;
+        }
+    }
+
+    void read_raw(void * ptr, size_t len) const {
+        if (offset + len > buffer_size) {
+            throw std::runtime_error("read beyond buffer size");
+        }
+        std::memcpy(ptr, buffer + offset, len);
+        offset += len;
+    }
+
+    uint32_t read_u32() const {
+        uint32_t val;
+        read_raw(&val, sizeof(val));
+        return val;
+    }
+
+    void write_raw(const void * ptr, size_t len) const {
+        throw std::runtime_error("cannot write to read-only buffer");
+    }
+
+    void write_u32(uint32_t val) const {
+        throw std::runtime_error("cannot write to read-only buffer");
+    }
+};
+
 struct llama_file::impl {
+    bool is_buffer;
+    llama_file_buffer_impl * buffer_impl;
+    FILE * fp;
+    size_t size;
+
 #if defined(_WIN32)
     HANDLE fp_win32;
     std::string GetErrorMessageWin32(DWORD error_code) const {
@@ -74,7 +134,7 @@ struct llama_file::impl {
         return ret;
     }
 
-    impl(const char * fname, const char * mode) {
+    impl(const char * fname, const char * mode) : is_buffer(false), buffer_impl(nullptr), fp(nullptr), fp_win32(NULL), size(0) {
         fp = ggml_fopen(fname, mode);
         if (fp == NULL) {
             throw std::runtime_error(format("failed to open %s: %s", fname, strerror(errno)));
@@ -83,6 +143,10 @@ struct llama_file::impl {
         seek(0, SEEK_END);
         size = tell();
         seek(0, SEEK_SET);
+    }
+
+    impl(const void * buffer, size_t buf_size) : is_buffer(true), buffer_impl(nullptr), fp(nullptr), fp_win32(NULL), size(buf_size) {
+        buffer_impl = new llama_file_buffer_impl(buffer, buf_size);
     }
 
     size_t tell() const {
@@ -154,7 +218,9 @@ struct llama_file::impl {
     }
 
     ~impl() {
-        if (fp) {
+        if (is_buffer) {
+            delete buffer_impl;
+        } else if (fp) {
             std::fclose(fp);
         }
     }
@@ -231,23 +297,35 @@ struct llama_file::impl {
     }
 
     ~impl() {
-        if (fp) {
+        if (is_buffer) {
+            delete buffer_impl;
+        } else if (fp) {
             std::fclose(fp);
         }
     }
 #endif
-
-    FILE * fp;
-    size_t size;
+    // Naiwen TODO list : check here
+   // FILE * fp;
+   // size_t size;
 };
 
 llama_file::llama_file(const char * fname, const char * mode) : pimpl(std::make_unique<impl>(fname, mode)) {}
+llama_file::llama_file(const void * buffer, size_t size) : pimpl(std::make_unique<impl>(buffer, size)) {}
 llama_file::~llama_file() = default;
 
-size_t llama_file::tell() const { return pimpl->tell(); }
+size_t llama_file::tell() const { 
+    if (pimpl->is_buffer) {
+        return pimpl->buffer_impl->tell();
+    }
+    return pimpl->tell();
+}
+
 size_t llama_file::size() const { return pimpl->size; }
 
 int llama_file::file_id() const {
+    if (pimpl->is_buffer) {
+        return -1;  // No file descriptor for memory buffer
+    }
 #ifdef _WIN32
     return _fileno(pimpl->fp);
 #else
@@ -259,13 +337,44 @@ int llama_file::file_id() const {
 #endif
 }
 
-void llama_file::seek(size_t offset, int whence) const { pimpl->seek(offset, whence); }
-void llama_file::read_raw(void * ptr, size_t len) const { pimpl->read_raw(ptr, len); }
+void llama_file::seek(size_t offset, int whence) const { 
+    if (pimpl->is_buffer) {
+        pimpl->buffer_impl->seek(offset, whence);
+        return;
+    }
+    pimpl->seek(offset, whence);
+}
 
-uint32_t llama_file::read_u32() const { return pimpl->read_u32(); }
+void llama_file::read_raw(void * ptr, size_t len) const { 
+    if (pimpl->is_buffer) {
+        pimpl->buffer_impl->read_raw(ptr, len);
+        return;
+    }
+    pimpl->read_raw(ptr, len);
+}
 
-void llama_file::write_raw(const void * ptr, size_t len) const { pimpl->write_raw(ptr, len); }
-void llama_file::write_u32(uint32_t val) const { pimpl->write_u32(val); }
+uint32_t llama_file::read_u32() const { 
+    if (pimpl->is_buffer) {
+        return pimpl->buffer_impl->read_u32();
+    }
+    return pimpl->read_u32();
+}
+
+void llama_file::write_raw(const void * ptr, size_t len) const { 
+    if (pimpl->is_buffer) {
+        pimpl->buffer_impl->write_raw(ptr, len);
+        return;
+    }
+    pimpl->write_raw(ptr, len);
+}
+
+void llama_file::write_u32(uint32_t val) const { 
+    if (pimpl->is_buffer) {
+        pimpl->buffer_impl->write_u32(val);
+        return;
+    }
+    pimpl->write_u32(val);
+}
 
 // llama_mmap
 

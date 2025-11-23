@@ -445,6 +445,19 @@ extern "C" {
                                  size_t    n_paths,
               struct llama_model_params    params);
 
+    // Model shard buffer for llama_load_model_from_buffers
+    struct llama_model_shard_buffer {
+        const char * buffer;
+        size_t size;
+    };
+
+    // Load the model from memory buffers
+    // Each buffer should contain a complete GGUF model file or a shard of a multi-part model
+    LLAMA_API struct llama_model * llama_load_model_from_buffers(
+        const struct llama_model_shard_buffer * buffers,
+                                       size_t n_buffers,
+                   struct llama_model_params   params);
+
     DEPRECATED(LLAMA_API void llama_free_model(struct llama_model * model),
             "use llama_model_free instead");
 
