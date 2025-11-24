@@ -458,6 +458,15 @@ extern "C" {
                                        size_t n_buffers,
                    struct llama_model_params   params);
 
+    // Simplified interface: Load model from a single memory buffer
+    // buffer: pointer to the model data
+    // size: size of the model data in bytes
+    // params: model parameters
+    LLAMA_API struct llama_model * llama_load_model_from_buffer(
+        const void * buffer,
+        size_t size,
+        struct llama_model_params params);
+
     DEPRECATED(LLAMA_API void llama_free_model(struct llama_model * model),
             "use llama_model_free instead");
 

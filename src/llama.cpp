@@ -406,6 +406,24 @@ struct llama_model * llama_load_model_from_buffers(
     return model;
 }
 
+struct llama_model * llama_load_model_from_buffer(
+        const void * buffer,
+        size_t size,
+        struct llama_model_params params) {
+    if (!buffer || size == 0) {
+        LLAMA_LOG_ERROR("%s: buffer is empty or nullptr\n", __func__);
+        return nullptr;
+    }
+
+    // Create a single shard buffer containing the entire model
+    struct llama_model_shard_buffer shard;
+    shard.buffer = (const char *)buffer;
+    shard.size = size;
+
+    // Call the multi-buffer version with a single buffer
+    return llama_load_model_from_buffers(&shard, 1, params);
+}
+
 //
 // chat templates
 //
