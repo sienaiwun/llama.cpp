@@ -225,7 +225,7 @@ struct llama_file::impl {
         }
     }
 #else
-    impl(const char * fname, const char * mode) {
+    impl(const char * fname, const char * mode) : is_buffer(false), buffer_impl(nullptr), fp(nullptr), size(0) {
         fp = ggml_fopen(fname, mode);
         if (fp == NULL) {
             throw std::runtime_error(format("failed to open %s: %s", fname, strerror(errno)));
@@ -233,6 +233,10 @@ struct llama_file::impl {
         seek(0, SEEK_END);
         size = tell();
         seek(0, SEEK_SET);
+    }
+
+    impl(const void * buffer, size_t buf_size) : is_buffer(true), buffer_impl(nullptr), fp(nullptr), size(buf_size) {
+        buffer_impl = new llama_file_buffer_impl(buffer, buf_size);
     }
 
     size_t tell() const {
@@ -400,16 +404,20 @@ struct llama_mmap::impl {
         }
 
         if (prefetch > 0) {
+#ifdef POSIX_MADV_WILLNEED
             if (posix_madvise(addr, std::min(file->size(), prefetch), POSIX_MADV_WILLNEED)) {
                 LLAMA_LOG_WARN("warning: posix_madvise(.., POSIX_MADV_WILLNEED) failed: %s\n",
                         strerror(errno));
             }
+#endif
         }
         if (numa) {
+#ifdef POSIX_MADV_RANDOM
             if (posix_madvise(addr, file->size(), POSIX_MADV_RANDOM)) {
                 LLAMA_LOG_WARN("warning: posix_madvise(.., POSIX_MADV_RANDOM) failed: %s\n",
                         strerror(errno));
             }
+#endif
         }
 
         mapped_fragments.emplace_back(0, file->size());
