@@ -4,17 +4,39 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <fstream>
 
 static void print_usage(int, char ** argv) {
     printf("\nexample usage:\n");
-    printf("\n    %s -m model.gguf [-c context_size] [-ngl n_gpu_layers]\n", argv[0]);
+    printf("\n    %s -m model.gguf [-c context_size] [-ngl n_gpu_layers] [-b (load from buffer)]\n", argv[0]);
     printf("\n");
+}
+
+// Helper function to load file into buffer
+static std::vector<char> load_file_to_buffer(const std::string& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        fprintf(stderr, "error: unable to open file: %s\n", path.c_str());
+        return {};
+    }
+    
+    std::streamsize size = file.tellg();
+    file.seekg(0, std::ios::beg);
+    
+    std::vector<char> buffer(size);
+    if (!file.read(buffer.data(), size)) {
+        fprintf(stderr, "error: unable to read file: %s\n", path.c_str());
+        return {};
+    }
+    
+    return buffer;
 }
 
 int main(int argc, char ** argv) {
     std::string model_path;
     int ngl = 99;
     int n_ctx = 2048;
+    bool use_buffer = true;
 
     // parse command line arguments
     for (int i = 1; i < argc; i++) {
@@ -40,6 +62,8 @@ int main(int argc, char ** argv) {
                     print_usage(argc, argv);
                     return 1;
                 }
+            } else if (strcmp(argv[i], "-b") == 0) {
+                use_buffer = true;
             } else {
                 print_usage(argc, argv);
                 return 1;
@@ -69,10 +93,35 @@ int main(int argc, char ** argv) {
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = ngl;
 
-    llama_model * model = llama_model_load_from_file(model_path.c_str(), model_params);
-    if (!model) {
-        fprintf(stderr , "%s: error: unable to load model\n" , __func__);
-        return 1;
+    llama_model * model = nullptr;
+    std::vector<char> buffer;  // Keep buffer in scope for the entire model lifetime
+    
+    if (use_buffer) {
+        // Load model from buffer
+        printf("Loading model from buffer...\n");
+        buffer = load_file_to_buffer(model_path);
+        if (buffer.empty()) {
+            fprintf(stderr, "%s: error: unable to load file into buffer\n", __func__);
+            return 1;
+        }
+        
+        printf("File loaded into memory (%zu bytes). Loading model...\n", buffer.size());
+        
+        // Load model from buffer using the simplified interface
+        model = llama_load_model_from_buffer(buffer.data(), buffer.size(), model_params);
+        if (!model) {
+            fprintf(stderr, "%s: error: unable to load model from buffer\n", __func__);
+            return 1;
+        }
+        
+        printf("Model loaded from buffer successfully!\n");
+    } else {
+        // Load model from file (original path)
+        model = llama_model_load_from_file(model_path.c_str(), model_params);
+        if (!model) {
+            fprintf(stderr, "%s: error: unable to load model\n", __func__);
+            return 1;
+        }
     }
 
     const llama_vocab * vocab = llama_model_get_vocab(model);
